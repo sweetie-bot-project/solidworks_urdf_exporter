@@ -177,19 +177,35 @@ namespace SW2URDF.URDFExport
         /// <summary>
         /// Generates the shared ROS2 package resources without accessing SolidWorks.
         /// </summary>
-        public void CreatePackageFiles(Robot robot)
+        public void CreatePackageFiles(Robot robot, bool overwriteScaffold = false)
         {
             CreateDirectories(false);
-            CreateCMakeLists();
+            // The joint list follows the model and is always regenerated.
             CreateConfigYAML(robot.GetJointNames(false));
-            CreateDefaultRvizConfig(robot.BaseLink.Name);
-            PackageXMLWriter manifest = new PackageXMLWriter(
-                Path.Combine(WindowsPackageDirectory, "package.xml"));
-            using (manifest.writer)
+
+            // Scaffold files are created once unless overwriting is requested,
+            // so later exports keep user edits.
+            if (overwriteScaffold || !File.Exists(WindowsCMakeLists))
             {
-                new PackageXML(PackageName).WriteElement(manifest);
+                CreateCMakeLists();
             }
-            new Rviz(PackageName, robot.Name + ".urdf").WriteFiles(WindowsLaunchDirectory);
+            if (overwriteScaffold || !File.Exists(WindowsRvizConfig))
+            {
+                CreateDefaultRvizConfig(robot.BaseLink.Name);
+            }
+            string manifestPath = Path.Combine(WindowsPackageDirectory, "package.xml");
+            if (overwriteScaffold || !File.Exists(manifestPath))
+            {
+                PackageXMLWriter manifest = new PackageXMLWriter(manifestPath);
+                using (manifest.writer)
+                {
+                    new PackageXML(PackageName).WriteElement(manifest);
+                }
+            }
+            if (overwriteScaffold || !File.Exists(Path.Combine(WindowsLaunchDirectory, "display.launch.py")))
+            {
+                new Rviz(PackageName, robot.Name + ".urdf").WriteFiles(WindowsLaunchDirectory);
+            }
         }
 
         /// <summary>

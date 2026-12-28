@@ -153,6 +153,41 @@ namespace SW2URDF.UI
         {
             Exporter.UpdateReferenceGeometries();
             FillJointTree();
+            textBoxExportFolder.Text = Exporter.HasRememberedSavePath ? Exporter.SavePath : "";
+        }
+
+        private void ButtonExportFolderBrowseClick(object sender, EventArgs e)
+        {
+            string folder = BrowseExportFolder();
+            if (folder != null)
+            {
+                textBoxExportFolder.Text = folder;
+            }
+        }
+
+        // Returns the folder that will contain the package, or null when canceled.
+        // Selecting the existing package folder itself is accepted too.
+        private string BrowseExportFolder()
+        {
+            string current = textBoxExportFolder.Text.Trim();
+            using (FolderBrowserDialog folderDialog = new FolderBrowserDialog
+            {
+                Description = "Select the folder that will contain the package \"" +
+                    Exporter.PackageName + "\" (or the existing package folder itself)",
+                SelectedPath = Directory.Exists(current) ? current : Exporter.SavePath,
+                ShowNewFolderButton = true
+            })
+            {
+                if (folderDialog.ShowDialog() != DialogResult.OK)
+                {
+                    return null;
+                }
+                string selected = folderDialog.SelectedPath.TrimEnd(Path.DirectorySeparatorChar);
+                return string.Equals(Path.GetFileName(selected), Exporter.PackageName,
+                    StringComparison.OrdinalIgnoreCase)
+                    ? Path.GetDirectoryName(selected)
+                    : selected;
+            }
         }
 
         private void ButtonJointNextClick(object sender, EventArgs e)
@@ -318,21 +353,28 @@ namespace SW2URDF.UI
                 }
             }
 
-            SaveFileDialog saveFileDialog1 = new SaveFileDialog
+            // The folder from the field is used as is; ask only when it is empty or missing.
+            string exportFolder = textBoxExportFolder.Text.Trim().TrimEnd(Path.DirectorySeparatorChar);
+            if (exportFolder.Length == 0 || !Path.IsPathRooted(exportFolder) || !Directory.Exists(exportFolder))
             {
-                RestoreDirectory = true,
-                InitialDirectory = Exporter.SavePath,
-                FileName = Exporter.PackageName
-            };
-
-            bool saveResult = DialogResult.OK == saveFileDialog1.ShowDialog();
-            saveFileDialog1.Dispose();
-            if (saveResult)
+                exportFolder = BrowseExportFolder();
+                if (exportFolder != null)
+                {
+                    textBoxExportFolder.Text = exportFolder;
+                }
+            }
+            if (exportFolder != null && string.Equals(Path.GetFileName(exportFolder), Exporter.PackageName,
+                StringComparison.OrdinalIgnoreCase))
             {
-                Exporter.SavePath = Path.GetDirectoryName(saveFileDialog1.FileName);
-                Exporter.PackageName = Path.GetFileName(saveFileDialog1.FileName);
+                exportFolder = Path.GetDirectoryName(exportFolder);
+            }
+            string packageDirectory = exportFolder == null ? null :
+                Path.Combine(exportFolder, Exporter.PackageName);
+            if (packageDirectory != null)
+            {
+                Exporter.SavePath = Path.GetDirectoryName(packageDirectory);
 
-                logger.Info("Saving URDF package to " + saveFileDialog1.FileName);
+                logger.Info("Saving URDF package to " + packageDirectory);
 
                 MeshExportFormat meshFormat;
                 if(radioButtonStl.Checked)
@@ -349,6 +391,7 @@ namespace SW2URDF.UI
                 }
                 if (Exporter.ExportRobot(exportSTL, meshFormat))
                 {
+                    Exporter.RememberSavePath();
                     Close();
                 }
             }

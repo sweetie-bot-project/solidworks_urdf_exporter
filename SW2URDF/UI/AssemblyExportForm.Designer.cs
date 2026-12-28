@@ -84,6 +84,9 @@
             this.label34 = new System.Windows.Forms.Label();
             this.textBoxVisualOriginPitch = new System.Windows.Forms.TextBox();
             this.buttonTextureBrowse = new System.Windows.Forms.Button();
+            this.labelExportFolder = new System.Windows.Forms.Label();
+            this.textBoxExportFolder = new System.Windows.Forms.TextBox();
+            this.buttonExportFolderBrowse = new System.Windows.Forms.Button();
             this.label28 = new System.Windows.Forms.Label();
             this.textBoxVisualOriginRoll = new System.Windows.Forms.TextBox();
             this.comboBoxMaterials = new System.Windows.Forms.ComboBox();
@@ -195,6 +198,9 @@
             // 
             // panelLinkProperties
             // 
+            this.panelLinkProperties.Controls.Add(this.labelExportFolder);
+            this.panelLinkProperties.Controls.Add(this.textBoxExportFolder);
+            this.panelLinkProperties.Controls.Add(this.buttonExportFolderBrowse);
             this.panelLinkProperties.Controls.Add(this.buttonLinksExportUrdfOnly);
             this.panelLinkProperties.Controls.Add(this.label2);
             this.panelLinkProperties.Controls.Add(this.label5);
@@ -223,10 +229,39 @@
             this.buttonLinksExportUrdfOnly.UseVisualStyleBackColor = true;
             this.buttonLinksExportUrdfOnly.Click += new System.EventHandler(this.ButtonLinksExportUrdfOnlyClick);
             // 
+            // labelExportFolder
+            // 
+            this.labelExportFolder.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
+            this.labelExportFolder.AutoSize = true;
+            this.labelExportFolder.Location = new System.Drawing.Point(494, 571);
+            this.labelExportFolder.Name = "labelExportFolder";
+            this.labelExportFolder.Size = new System.Drawing.Size(75, 12);
+            this.labelExportFolder.TabIndex = 95;
+            this.labelExportFolder.Text = "Export folder";
+            // 
+            // textBoxExportFolder
+            // 
+            this.textBoxExportFolder.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
+            this.textBoxExportFolder.Location = new System.Drawing.Point(578, 568);
+            this.textBoxExportFolder.Name = "textBoxExportFolder";
+            this.textBoxExportFolder.Size = new System.Drawing.Size(400, 19);
+            this.textBoxExportFolder.TabIndex = 96;
+            // 
+            // buttonExportFolderBrowse
+            // 
+            this.buttonExportFolderBrowse.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
+            this.buttonExportFolderBrowse.Location = new System.Drawing.Point(989, 567);
+            this.buttonExportFolderBrowse.Name = "buttonExportFolderBrowse";
+            this.buttonExportFolderBrowse.Size = new System.Drawing.Size(75, 21);
+            this.buttonExportFolderBrowse.TabIndex = 97;
+            this.buttonExportFolderBrowse.Text = "Browse...";
+            this.buttonExportFolderBrowse.UseVisualStyleBackColor = true;
+            this.buttonExportFolderBrowse.Click += new System.EventHandler(this.ButtonExportFolderBrowseClick);
+            // 
             // label2
             // 
             this.label2.AutoSize = true;
-            this.label2.Location = new System.Drawing.Point(22, 31);
+            this.label2.Location = new System.Drawing.Point(22, 28);
             this.label2.Name = "label2";
             this.label2.Size = new System.Drawing.Size(308, 12);
             this.label2.TabIndex = 93;
@@ -308,7 +343,7 @@
             this.groupBox5.Controls.Add(this.label50);
             this.groupBox5.Controls.Add(this.textBoxMass);
             this.groupBox5.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.groupBox5.Location = new System.Drawing.Point(494, 80);
+            this.groupBox5.Location = new System.Drawing.Point(494, 50);
             this.groupBox5.Name = "groupBox5";
             this.groupBox5.Size = new System.Drawing.Size(568, 180);
             this.groupBox5.TabIndex = 71;
@@ -585,7 +620,7 @@
             this.groupBox4.Controls.Add(this.textBoxVisualOriginY);
             this.groupBox4.Controls.Add(this.label30);
             this.groupBox4.Controls.Add(this.textBoxTexture);
-            this.groupBox4.Location = new System.Drawing.Point(494, 278);
+            this.groupBox4.Location = new System.Drawing.Point(494, 248);
             this.groupBox4.Name = "groupBox4";
             this.groupBox4.Size = new System.Drawing.Size(568, 305);
             this.groupBox4.TabIndex = 72;
@@ -888,7 +923,7 @@
             // 
             this.textBoxTexture.Location = new System.Drawing.Point(16, 278);
             this.textBoxTexture.Name = "textBoxTexture";
-            this.textBoxTexture.Size = new System.Drawing.Size(352, 19);
+            this.textBoxTexture.Size = new System.Drawing.Size(340, 19);
             this.textBoxTexture.TabIndex = 58;
             // 
             // treeViewLinkProperties
@@ -897,9 +932,9 @@
             this.treeViewLinkProperties.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
             | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
-            this.treeViewLinkProperties.Location = new System.Drawing.Point(12, 74);
+            this.treeViewLinkProperties.Location = new System.Drawing.Point(12, 50);
             this.treeViewLinkProperties.Name = "treeViewLinkProperties";
-            this.treeViewLinkProperties.Size = new System.Drawing.Size(451, 525);
+            this.treeViewLinkProperties.Size = new System.Drawing.Size(451, 543);
             this.treeViewLinkProperties.TabIndex = 74;
             this.treeViewLinkProperties.AfterSelect += new System.Windows.Forms.TreeViewEventHandler(this.TreeViewLinkPropertiesAfterSelect);
             // 
@@ -1726,6 +1761,9 @@
         #endregion
 
         private System.Windows.Forms.SaveFileDialog saveFileDialog1;
+        private System.Windows.Forms.Label labelExportFolder;
+        private System.Windows.Forms.TextBox textBoxExportFolder;
+        private System.Windows.Forms.Button buttonExportFolderBrowse;
         private System.Windows.Forms.Panel panelLinkProperties;
         private System.Windows.Forms.Label label2;
         private System.Windows.Forms.Label label5;

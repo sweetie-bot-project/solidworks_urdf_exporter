@@ -73,6 +73,8 @@ namespace SW2URDF.URDFExport
         private PropertyManagerPageCheckbox PMComputeVisualCollision;
         private PropertyManagerPageCheckbox PMComputeJointKinematics;
         private PropertyManagerPageCheckbox PMComputeJointLimits;
+        private PropertyManagerPageCheckbox PMOverwritePackageFiles;
+        private PropertyManagerPageCheckbox PMCopyConfig;
 
         private PropertyManagerPageLabel PMLabelJointName;
         private PropertyManagerPageLabel PMLabelParentLink;
@@ -88,6 +90,7 @@ namespace SW2URDF.URDFExport
         { get; set; }
 
         private bool automaticallySwitched = false;
+        private LinkNode pendingExportNode;
 
         //Each object in the page needs a unique ID
 
@@ -110,6 +113,8 @@ namespace SW2URDF.URDFExport
         private const int ComputeJointKinematicsID = 29;
         private const int ComputeJointLimitsID = 30;
         private const int LoadedCSVFilenameID = 31;
+        private const int OverwritePackageFilesID = 32;
+        private const int CopyConfigID = 33;
 
         #endregion class variables
 
@@ -197,68 +202,126 @@ namespace SW2URDF.URDFExport
 
         private void ExportButtonPress()
         {
+            logger.Info("Export requested from PropertyManager");
             SaveActiveNode();
 
             Exporter.SetComputeInertial(PMComputeMassInertia.Checked);
             Exporter.SetComputeVisualCollision(PMComputeVisualCollision.Checked);
             Exporter.SetComputeJointKinematics(PMComputeJointKinematics.Checked);
             Exporter.SetComputeJointLimits(PMComputeJointLimits.Checked);
+            Exporter.SetOverwritePackageFiles(PMOverwritePackageFiles.Checked);
+            Exporter.CopyConfigToModelDirectory = PMCopyConfig.Checked;
 
             // Only if everything is A-OK, then do we proceed.
             if (CheckIfNamesAreUnique((LinkNode)Tree.Nodes[0]) && CheckNodesComplete(Tree))
             {
-                //It saves automatically when sending Okay as true;
-                PMPage.Close(true); 
-                AssemblyDoc assy = (AssemblyDoc)ActiveSWModel;
-
-                //This call can be a real sink of processing time if the model is large.
-                //Unfortunately there isn't a way around it I believe.
-                int result = assy.ResolveAllLightWeightComponents(true);
-
-                // If the user confirms to resolve the components and they are successfully
-                // resolved we can continue
-                if (result == (int)swComponentResolveStatus_e.swResolveOk)
+                // Keep export data independent of the hosted control's lifetime.
+                pendingExportNode = (LinkNode)Tree.Nodes[0].Clone();
+                logger.Info("Closing PropertyManager before export");
+                try
                 {
-                    List<string> unresolvedComponents = new List<string>();
-                    CheckModelDocsExist((LinkNode)Tree.Nodes[0], unresolvedComponents);
-                    if (unresolvedComponents.Count > 0)
-                    {
-                        string componentNames = string.Join("\r\n", unresolvedComponents);
-                        logger.Error("SolidWorks told us the resolve succeeded, but ModelDocs" +
-                            " could not be obtained for: " + componentNames);
-                        MessageBox.Show("Model Documents could not be obtained for the following" +
-                            " components. Plesae resolve them:\r\n" + componentNames);
-                        return;
-                    }
-
-                    // Builds the links and joints from the PMPage configuration
-                    LinkNode BaseNode = (LinkNode)Tree.Nodes[0];
-                    automaticallySwitched = true;
-                    Tree.Nodes.Remove(BaseNode);
-
-                    bool exportSuccess = Exporter.CreateRobotFromTreeView(BaseNode);
-                    if (exportSuccess)
-                    {
-                        AssemblyExportForm exportForm = new AssemblyExportForm(swApp, BaseNode, Exporter);
-                        exportForm.Exporter = Exporter;
-                        exportForm.Show();
-                    }
+                    PMPage.Close(true);
                 }
-                else if (result == (int)swComponentResolveStatus_e.swResolveError ||
-                    result == (int)swComponentResolveStatus_e.swResolveNotPerformed)
+                catch
                 {
-                    logger.Warn("Resolving components failed. Warning user to do so on their own");
-                    MessageBox.Show("Resolving components failed. In order to export to URDF, " +
-                        " this tool needs all components to be resolved. Try resolving " +
-                        "lightweight components manually before attempting to export again");
+                    pendingExportNode = null;
+                    throw;
                 }
-                else if (result == (int)swComponentResolveStatus_e.swResolveAbortedByUser)
+            }
+        }
+
+        private int ExportOnIdle()
+        {
+            // Never rebuild from OnButtonPress or AfterClose. Closing the page can
+            // pump messages, leaving its native command handler on the stack.
+            swApp.OnIdleNotify -= ExportOnIdle;
+            LinkNode baseNode = pendingExportNode;
+            pendingExportNode = null;
+            try
+            {
+                // IActiveDoc2 is strongly typed; ActiveDoc is late-bound (dynamic) and
+                // the DLR's IDispatch type-info lookup fails here with DISP_E_BADINDEX.
+                ModelDoc2 activeModel = swApp.IActiveDoc2;
+                if (baseNode != null && ReferenceEquals(ActiveSWModel, activeModel))
                 {
-                    logger.Warn("Components were not resolved by user");
-                    MessageBox.Show("In order to export to URDF, this tool needs all " +
-                        "components to be resolved. You can resolve them manually or try " +
-                        "exporting again");
+                    ContinueExport(baseNode);
                 }
+                else
+                {
+                    logger.Warn("Export canceled because the active document changed");
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Error("Exception continuing export after PropertyManager closed", e);
+                MessageBox.Show("There was a problem preparing the export:\n" + e.Message +
+                    "\nLog file: " + Logger.GetFileName());
+            }
+            return 0;
+        }
+
+        private void ContinueExport(LinkNode BaseNode)
+        {
+            logger.Info("Continuing export on SolidWorks idle; resolving lightweight components");
+            AssemblyDoc assy = (AssemblyDoc)ActiveSWModel;
+
+            //This call can be a real sink of processing time if the model is large.
+            //Unfortunately there isn't a way around it I believe.
+            // ResolveAllLightWeightComponents can corrupt SolidWorks' heap on some
+            // assemblies, so only call it when something is actually lightweight.
+            int lightweightCount = assy.GetLightWeightComponentCount();
+            logger.Info("Lightweight component count: " + lightweightCount);
+            int result = (int)swComponentResolveStatus_e.swResolveOk;
+            if (lightweightCount > 0)
+            {
+                result = assy.ResolveAllLightWeightComponents(true);
+                logger.Info("ResolveAllLightWeightComponents returned " + result);
+            }
+
+            // If the user confirms to resolve the components and they are successfully
+            // resolved we can continue
+            if (result == (int)swComponentResolveStatus_e.swResolveOk)
+            {
+                List<string> unresolvedComponents = new List<string>();
+                logger.Info("Checking component model documents");
+                CheckModelDocsExist(BaseNode, unresolvedComponents);
+                if (unresolvedComponents.Count > 0)
+                {
+                    string componentNames = string.Join("\r\n", unresolvedComponents);
+                    logger.Error("SolidWorks told us the resolve succeeded, but ModelDocs" +
+                        " could not be obtained for: " + componentNames);
+                    MessageBox.Show("Model Documents could not be obtained for the following" +
+                        " components. Plesae resolve them:\r\n" + componentNames);
+                    return;
+                }
+
+                // Builds the links and joints from the PMPage configuration
+                logger.Info("Creating robot from configured link tree");
+                bool exportSuccess = Exporter.CreateRobotFromTreeView(BaseNode);
+                logger.Info("CreateRobotFromTreeView returned " + exportSuccess);
+                if (exportSuccess)
+                {
+                    logger.Info("Creating assembly export form");
+                    AssemblyExportForm exportForm = new AssemblyExportForm(swApp, BaseNode, Exporter);
+                    exportForm.Exporter = Exporter;
+                    exportForm.Show();
+                    logger.Info("Assembly export form shown");
+                }
+            }
+            else if (result == (int)swComponentResolveStatus_e.swResolveError ||
+                result == (int)swComponentResolveStatus_e.swResolveNotPerformed)
+            {
+                logger.Warn("Resolving components failed. Warning user to do so on their own");
+                MessageBox.Show("Resolving components failed. In order to export to URDF, " +
+                    " this tool needs all components to be resolved. Try resolving " +
+                    "lightweight components manually before attempting to export again");
+            }
+            else if (result == (int)swComponentResolveStatus_e.swResolveAbortedByUser)
+            {
+                logger.Warn("Components were not resolved by user");
+                MessageBox.Show("In order to export to URDF, this tool needs all " +
+                    "components to be resolved. You can resolve them manually or try " +
+                    "exporting again");
             }
         }
 
@@ -428,6 +491,7 @@ namespace SW2URDF.URDFExport
                     (int)swPropertyManagerPageCloseReasons_e.swPropertyManagerPageClose_Cancel)
                 {
                     logger.Info("Configuration canceled");
+                    pendingExportNode = null;
                     SaveActiveNode();
                 }
                 else if (Reason ==
@@ -959,6 +1023,24 @@ namespace SW2URDF.URDFExport
                 ComputeJointLimitsID, (short)controlType, caption, (short)alignment, (int)options, tip);
             PMComputeJointLimits.Checked = true;
 
+            controlType = (int)swPropertyManagerPageControlType_e.swControlType_Checkbox;
+            caption = "Overwrite CMakeLists.txt, package.xml";
+            alignment = (int)swPropertyManagerPageControlLeftAlign_e.swControlAlign_LeftEdge;
+            tip = "Regenerate CMakeLists.txt, package.xml, display.launch.py and the RViz config. " +
+                "When unchecked, existing files are kept and only missing ones are created";
+            options = (int)swAddControlOptions_e.swControlOptions_Visible +
+                (int)swAddControlOptions_e.swControlOptions_Enabled;
+            PMOverwritePackageFiles = PMGroup.AddControl2(
+                OverwritePackageFilesID, (short)controlType, caption, (short)alignment, (int)options, tip);
+            PMOverwritePackageFiles.Checked = false;
+
+            caption = "Copy config to the same dir after export";
+            tip = "Copy the configuration CSV and the hand-written package files next to the " +
+                "assembly file (e.g. into PDM) as a backup. Read-only (checked-in) copies are skipped";
+            PMCopyConfig = PMGroup.AddControl2(
+                CopyConfigID, (short)controlType, caption, (short)alignment, (int)options, tip);
+            PMCopyConfig.Checked = true;
+
             options = (int)swAddControlOptions_e.swControlOptions_Visible +
                 (int)swAddControlOptions_e.swControlOptions_Enabled;
             PMButtonExport = PMGroup.AddControl2(ButtonExportID,
@@ -1153,8 +1235,12 @@ namespace SW2URDF.URDFExport
 
         void IPropertyManagerPage2Handler9.AfterClose()
         {
-            logger.Info("AfterClose called. This method no longer throws an Exception. It just " +
-                "silently does nothing. Ok, except for this logging message");
+            logger.Info("PropertyManager fully closed");
+            if (pendingExportNode != null)
+            {
+                swApp.OnIdleNotify += ExportOnIdle;
+                logger.Info("Export queued for SolidWorks idle");
+            }
         }
 
         int IPropertyManagerPage2Handler9.OnActiveXControlCreated(int Id, bool Status)

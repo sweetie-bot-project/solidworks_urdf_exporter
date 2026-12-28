@@ -21,6 +21,7 @@ THE SOFTWARE.
 */
 
 using MathNet.Numerics.LinearAlgebra;
+using Microsoft.Win32;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 using SW2URDF.URDF;
@@ -91,6 +92,7 @@ namespace SW2URDF.URDFExport
         private bool ComputeVisualCollision;
         private bool ComputeJointKinematics;
         private bool ComputeJointLimits;
+        private bool OverwritePackageFiles;
 
         #endregion class variables
 
@@ -100,7 +102,10 @@ namespace SW2URDF.URDFExport
             ConstructExporter(iSldWorksApp);
             iSwApp.GetUserProgressBar(out progressBar);
 
-            SavePath = System.Environment.ExpandEnvironmentVariables("%HOMEDRIVE%%HOMEPATH%");
+            string lastSavePath = LoadLastSavePath();
+            HasRememberedSavePath = lastSavePath != null;
+            SavePath = lastSavePath ??
+                System.Environment.ExpandEnvironmentVariables("%HOMEDRIVE%%HOMEPATH%");
             PackageName = ExportValidation.SuggestPackageName(ActiveSWModel.GetTitle());
 
             ReferenceCoordinateSystemNames = FindRefGeoNames("CoordSys");
@@ -130,6 +135,52 @@ namespace SW2URDF.URDFExport
         public void SetComputeJointLimits(bool computeJointLimits)
         {
             ComputeJointLimits = computeJointLimits;
+        }
+
+        public void SetOverwritePackageFiles(bool overwritePackageFiles)
+        {
+            OverwritePackageFiles = overwritePackageFiles;
+        }
+
+        public bool CopyConfigToModelDirectory { get; set; } = true;
+
+        // True when SavePath was restored from the last export of this model.
+        public bool HasRememberedSavePath { get; }
+
+        // The last export folder is remembered per user and per model file, in the
+        // registry rather than in the model, so PDM files need no check-out.
+        private const string LastSavePathKey = @"Software\SW2URDF\LastExportFolder";
+
+        private string LoadLastSavePath()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(LastSavePathKey))
+                {
+                    string path = key?.GetValue(ActiveSWModel.GetPathName()) as string;
+                    return !string.IsNullOrEmpty(path) && Directory.Exists(path) ? path : null;
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Warn("Could not read the last export folder: " + e.Message);
+                return null;
+            }
+        }
+
+        public void RememberSavePath()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(LastSavePathKey))
+                {
+                    key.SetValue(ActiveSWModel.GetPathName(), SavePath);
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Warn("Could not save the last export folder: " + e.Message);
+            }
         }
 
         private void ConstructExporter(SldWorks iSldWorksApp)
@@ -182,7 +233,7 @@ namespace SW2URDF.URDFExport
                     progressStarted = true;
                     progressBar.Start(0, CommonSwOperations.GetCount(URDFRobot.BaseLink), "Creating package directories");
                 }
-                package.CreatePackageFiles(URDFRobot);
+                package.CreatePackageFiles(URDFRobot, OverwritePackageFiles);
 
                 if (exportSTL)
                 {
@@ -206,6 +257,10 @@ namespace SW2URDF.URDFExport
                 URDFPackage finalPackage = new URDFPackage(PackageName, SavePath);
                 logger.Info("URDF package export completed: " + finalPackage.WindowsPackageDirectory);
                 TryCopyLogFile(finalPackage);
+                if (CopyConfigToModelDirectory)
+                {
+                    TryCopyConfigToModelDirectory(finalPackage);
+                }
                 return true;
             }
             catch (Exception e)
@@ -221,6 +276,138 @@ namespace SW2URDF.URDFExport
                 }
                 RestoreExportState(preferencesSaved, visibilityChanged, hiddenComponents, progressStarted);
                 CleanupExportTransaction(transaction);
+            }
+        }
+
+        // Keeps a backup next to the assembly (e.g. in the PDM vault), so the package can be
+        // restored if the assembly configuration or the package repository is lost:
+        //   <assembly dir>\<robot>.csv            exporter configuration for "Load config";
+        //   <assembly dir>\<package>_package\...  hand-written package files.
+        // Exported meshes and URDF are skipped: a new export recreates them.
+        // Read-only copies (checked in to PDM) are skipped.
+        private void TryCopyConfigToModelDirectory(URDFPackage package)
+        {
+            try
+            {
+                string modelPath = ActiveSWModel.GetPathName();
+                if (string.IsNullOrEmpty(modelPath))
+                {
+                    return;
+                }
+                string modelDirectory = Path.GetDirectoryName(modelPath);
+                string csvPath = Path.Combine(package.WindowsRobotsDirectory, URDFRobot.Name + ".csv");
+                string exportedUrdf = Path.Combine(package.WindowsRobotsDirectory, URDFRobot.Name + ".urdf");
+                CopyIfWritable(csvPath, Path.Combine(modelDirectory, Path.GetFileName(csvPath)));
+
+                string source = package.WindowsPackageDirectory.TrimEnd(Path.DirectorySeparatorChar);
+                string backup = Path.Combine(modelDirectory, PackageName + "_package");
+                foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+                {
+                    string relative = file.Substring(source.Length + 1);
+                    string top = relative.Split(Path.DirectorySeparatorChar)[0];
+                    if (top == "meshes" || top == "textures" || top == "export.log" ||
+                        top.StartsWith(".") ||
+                        string.Equals(file, csvPath, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(file, exportedUrdf, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    string target = Path.Combine(backup, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    CopyIfWritable(file, target);
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Warn("URDF export completed, but the configuration could not be copied", e);
+                MessageBox.Show("URDF export completed, but the configuration could not be copied " +
+                    "next to the assembly.\n" + e.Message);
+            }
+        }
+
+        private static void CopyIfWritable(string source, string target)
+        {
+            if (!File.Exists(source))
+            {
+                return;
+            }
+            if (File.Exists(target) && (File.GetAttributes(target) & FileAttributes.ReadOnly) != 0)
+            {
+                logger.Info("Backup copy skipped, the file is read-only: " + target);
+                return;
+            }
+            File.Copy(source, target, true);
+            logger.Info("Backup copied to " + target);
+        }
+
+        // STL export takes body visibility from the part documents and ignores bodies that a
+        // (sub)assembly display state shows although they are hidden in the part. Temporarily
+        // show such bodies in their parts so the mesh matches what the assembly displays.
+        private static List<Body2> ShowBodiesVisibleInAssembly(List<Component2> components)
+        {
+            List<Body2> shown = new List<Body2>();
+            Stack<Component2> pending = new Stack<Component2>(components);
+            while (pending.Count > 0)
+            {
+                Component2 component = pending.Pop();
+                if (component == null || component.IsSuppressed() || component.IsHidden(true))
+                {
+                    continue;
+                }
+                if (component.GetChildren() is object[] children && children.Length > 0)
+                {
+                    foreach (object child in children)
+                    {
+                        pending.Push((Component2)child);
+                    }
+                    continue;
+                }
+                if (!(component.GetModelDoc2() is PartDoc part))
+                {
+                    continue;
+                }
+
+                HashSet<string> visibleInAssembly = new HashSet<string>();
+                if (component.GetBodies3((int)swBodyType_e.swSolidBody, out object _) is object[] assemblyBodies)
+                {
+                    foreach (Body2 body in assemblyBodies)
+                    {
+                        if (body.Visible)
+                        {
+                            visibleInAssembly.Add(body.Name);
+                        }
+                    }
+                }
+                if (!(part.GetBodies2((int)swBodyType_e.swSolidBody, false) is object[] partBodies))
+                {
+                    continue;
+                }
+                foreach (Body2 body in partBodies)
+                {
+                    if (!body.Visible && visibleInAssembly.Contains(body.Name))
+                    {
+                        logger.Info("Temporarily showing body " + body.Name + " of " + component.Name2 +
+                            ": hidden in the part, visible in the assembly");
+                        body.HideBody(false);
+                        shown.Add(body);
+                    }
+                }
+            }
+            return shown;
+        }
+
+        private static void RestoreHiddenBodies(List<Body2> bodies)
+        {
+            foreach (Body2 body in bodies)
+            {
+                try
+                {
+                    body.HideBody(true);
+                }
+                catch (Exception e)
+                {
+                    logger.Warn("Could not hide body " + body.Name + " again: " + e.Message);
+                }
             }
         }
 
@@ -405,8 +592,17 @@ namespace SW2URDF.URDFExport
             SetLinkSpecificSTLPreferences(names["geo"], link.STLQualityFine, ActiveDoc);
 
             logger.Info("Saving STL to " + windowsMeshFilename);
-            bool saved = ActiveDoc.Extension.SaveAs(windowsMeshFilename,
-                (int)swSaveAsVersion_e.swSaveAsCurrentVersion, saveOptions, null, ref errors, ref warnings);
+            List<Body2> shownBodies = ShowBodiesVisibleInAssembly(link.SWComponents);
+            bool saved;
+            try
+            {
+                saved = ActiveDoc.Extension.SaveAs(windowsMeshFilename,
+                    (int)swSaveAsVersion_e.swSaveAsCurrentVersion, saveOptions, null, ref errors, ref warnings);
+            }
+            finally
+            {
+                RestoreHiddenBodies(shownBodies);
+            }
             EnsureMeshSaved(saved, errors, warnings, link.Name, windowsMeshFilename);
             CommonSwOperations.HideComponents(ActiveSWModel, link.SWComponents);
 
@@ -448,7 +644,7 @@ namespace SW2URDF.URDFExport
 
                 transaction = new PackageExportTransaction(PackageName, SavePath);
                 URDFPackage package = transaction.Package;
-                package.CreatePackageFiles(URDFRobot);
+                package.CreatePackageFiles(URDFRobot, OverwritePackageFiles);
                 Link link = URDFRobot.BaseLink;
                 string meshFileName = package.GetMeshPackageUri(link.Name, ".STL");
                 string windowsMeshFileName = package.GetWindowsMeshPath(link.Name, ".STL");

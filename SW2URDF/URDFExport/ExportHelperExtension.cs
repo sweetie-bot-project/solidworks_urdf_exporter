@@ -663,6 +663,16 @@ namespace SW2URDF.URDFExport
             return null;
         }
 
+        // The sketch name is set only when Origin_global is created; when it already exists
+        // in the model, new joint origins and axes still need the sketch.
+        private void EnsureReferenceSketch()
+        {
+            if (referenceSketchName == null && ActiveSWModel.SketchManager.ActiveSketch == null)
+            {
+                referenceSketchName = Setup3DSketch();
+            }
+        }
+
         // Inserts a sketch into the main assembly and name it
         private string Setup3DSketch()
         {
@@ -683,6 +693,7 @@ namespace SW2URDF.URDFExport
         // Adds lines and a point to create the entities for a reference coordinates
         private object[] AddSketchGeometry(Origin Origin)
         {
+            EnsureReferenceSketch();
             //Find if the sketch exists first
             if (ActiveSWModel.SketchManager.ActiveSketch == null)
             {
@@ -740,6 +751,7 @@ namespace SW2URDF.URDFExport
         //Inserts a sketch segment for use when creating a Reference Axis
         private SketchSegment AddSketchGeometry(Axis axis, Origin origin, string coordSysName)
         {
+            EnsureReferenceSketch();
             if (ActiveSWModel.SketchManager.ActiveSketch == null)
             {
                 ActiveSWModel.Extension.SelectByID2(

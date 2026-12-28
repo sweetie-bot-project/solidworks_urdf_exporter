@@ -120,6 +120,8 @@ namespace SW2URDF.URDFExport
                 if (Directory.Exists(fullPath))
                 {
                     CheckDirectoryTree(fullPath);
+                    // Git marks object files read-only; Directory.Delete refuses those.
+                    ClearReadOnly(fullPath);
                     Directory.Delete(fullPath, true);
                 }
             }
@@ -127,6 +129,18 @@ namespace SW2URDF.URDFExport
             {
                 CleanupWarning = (CleanupWarning == null ? "" : CleanupWarning + "\n") +
                     "Could not remove temporary export directory " + path + ": " + e.Message;
+            }
+        }
+
+        private static void ClearReadOnly(string directory)
+        {
+            foreach (string file in Directory.GetFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                FileAttributes attributes = File.GetAttributes(file);
+                if ((attributes & FileAttributes.ReadOnly) != 0)
+                {
+                    File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+                }
             }
         }
 

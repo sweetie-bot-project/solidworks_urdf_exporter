@@ -62,6 +62,11 @@ namespace SW2URDF.URDF
         {
             LinkNode cloned = (LinkNode)base.Clone();
             cloned.Link = Link.Clone();
+            // TreeNode.Clone() uses the default constructor, so copy node state too.
+            cloned.IsBaseNode = IsBaseNode;
+            cloned.IsIncomplete = IsIncomplete;
+            cloned.NeedsSaving = NeedsSaving;
+            cloned.WhyIncomplete = WhyIncomplete;
             return cloned;
         }
 
