@@ -1,0 +1,94 @@
+name: Build
+
+# Builds SW2URDF (Release x64) and the Inno Setup installer.
+# Pushing a tag v* also publishes a GitHub Release with the installer.
+#
+# The SolidWorks interop assemblies are proprietary and are not in this repository.
+# They are checked out from the private repository
+# sweetie-bot-project/solidworks-interop-dlls, one branch per SolidWorks version:
+#   vars.SW_INTEROP_BRANCH   branch, required, e.g. solidworks-2025-sp5
+#   secrets.SW_INTEROP_TOKEN fine-grained token with Contents: read on that repository
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # UpdateVersionInfo.ps1 runs git describe --tags
+
+      - name: Check SolidWorks version variable
+        if: vars.SW_INTEROP_BRANCH == ''
+        shell: pwsh
+        run: throw "Repository variable SW_INTEROP_BRANCH is not set (e.g. solidworks-2025-sp5)."
+
+      - name: Check out SolidWorks interop assemblies
+        uses: actions/checkout@v4
+        with:
+          repository: sweetie-bot-project/solidworks-interop-dlls
+          ref: ${{ vars.SW_INTEROP_BRANCH }}
+          token: ${{ secrets.SW_INTEROP_TOKEN }}
+          path: sw-interop
+
+      - name: Check interop assemblies
+        shell: pwsh
+        run: |
+          foreach ($f in 'SolidWorks.Interop.sldworks.dll','SolidWorks.Interop.swconst.dll','SolidWorks.Interop.swpublished.dll','solidworkstools.dll') {
+            $p = "sw-interop\$f"
+            if (-not (Test-Path $p)) { throw "$f is missing in solidworks-interop-dlls." }
+          }
+          "SW_INTEROP_DIR=$env:GITHUB_WORKSPACE\sw-interop" >> $env:GITHUB_ENV
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages
+        run: msbuild SW2URDF.sln -t:restore -p:RestorePackagesConfig=true
+
+      - name: Build
+        shell: pwsh
+        # ReferencePath is searched before the HintPath to C:\Program Files\SOLIDWORKS Corp.
+        run: >
+          msbuild SW2URDF.sln -t:SW2URDF -m
+          -p:Configuration=Release -p:Platform=x64
+          "-p:ReferencePath=$env:SW_INTEROP_DIR"
+
+      - name: Check build output
+        shell: pwsh
+        run: |
+          foreach ($f in 'SW2URDF.dll','SW2URDF.tlb') {
+            if (-not (Test-Path "SW2URDF\bin\x64\Release\$f")) { throw "$f was not built." }
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc INSTALL\Install.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sw2urdfSetup
+          path: INSTALL/OUTPUT/sw2urdfSetup.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$env:GITHUB_REF_NAME" INSTALL/OUTPUT/sw2urdfSetup.exe
+          --title "$env:GITHUB_REF_NAME" --generate-notes

@@ -16,7 +16,7 @@
 #if BuildVersion == ""
   #error "SW2URDF.dll has no numeric file version. Rebuild SW2URDF in Release x64 before compiling the installer."
 #endif
-#define CommitVersion   GetFileProductVersionString(DllLocation)
+#define CommitVersion   GetStringFileInfo(DllLocation, "ProductVersion")
 #if CommitVersion == ""
   #undef CommitVersion
   #define CommitVersion BuildVersion
@@ -55,7 +55,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
 Name: "english";             MessagesFile: "compiler:Default.isl"
-Name: "chinesesimplified";   MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesesimplified";   MessagesFile: "{#SourcePath}Languages\ChineseSimplified.isl"
 Name: "japanese";            MessagesFile: "compiler:Languages\Japanese.isl"
 Name: "german";              MessagesFile: "compiler:Languages\German.isl"
 
